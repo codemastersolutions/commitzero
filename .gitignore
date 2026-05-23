@@ -6,3 +6,4 @@ tmp*
 sonar
 coverage
 commitzero.config.custom.json
+.vscode
