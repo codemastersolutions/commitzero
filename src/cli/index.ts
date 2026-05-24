@@ -681,7 +681,7 @@ function consumeCommandChar(state: ParseCommandLineState, ch: string): void {
   state.current += ch;
 }
 
-function parseCommandLine(
+export function parseCommandLine(
   command: string
 ): { file: string; args: string[]; requiresShell: boolean } | null {
   const s = (command ?? "").trim();
@@ -720,8 +720,8 @@ function isExecutablePath(p: string): boolean {
 
 const SAFE_CHILD_PATH =
   process.platform === "win32" ? String.raw`C:\Windows\System32;C:\Windows` : "/usr/bin:/bin";
-const TERM_SIGNAL = 15;
-const KILL_SIGNAL = 9;
+export const TERM_SIGNAL = 15;
+export const KILL_SIGNAL = 9;
 const CHILD_EXIT_EVENT = String.fromCodePoint(101, 120, 105, 116) as "exit";
 const CHILD_ERROR_EVENT = String.fromCodePoint(101, 114, 114, 111, 114) as "error";
 
@@ -760,7 +760,7 @@ const SAFE_CHILD_ENV_KEYS =
         "COLORTERM",
       ];
 
-function createSafeChildEnv(): NodeJS.ProcessEnv {
+export function createSafeChildEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of SAFE_CHILD_ENV_KEYS) {
     const v = process.env[key];
@@ -806,7 +806,7 @@ function resolveUnixSystemExecutable(name: string): string | null {
   return null;
 }
 
-function resolvePreCommitExecutable(file: string): string | null {
+export function resolvePreCommitExecutable(file: string): string | null {
   const f = (file ?? "").trim();
   if (!f) return null;
 

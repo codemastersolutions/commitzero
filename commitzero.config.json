@@ -17,7 +17,7 @@
   "maxSubjectLength": 72,
   "allowBreaking": true,
   "footerKeywords": ["BREAKING CHANGE", "Closes", "Refs"],
-  "preCommitCommands": [],
+  "preCommitCommands": ["pnpm run verify:readmes", "pnpm run build", "pnpm run test"],
   "preCommitTimeout": "3m",
   "versionCheckEnabled": true,
   "versionCheckPeriod": "daily",
