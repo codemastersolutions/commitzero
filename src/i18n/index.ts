@@ -126,6 +126,8 @@ const dicts: Record<Lang, Dict> = {
     "rules.breakingRequiresFooter":
       "BREAKING CHANGE requires 'BREAKING CHANGE' footer with details",
     "rules.footerUnknown": "unknown footer: {key}",
+    "cli.inputExceedsLength": "Input exceeds {max} characters. Please try again.",
+    "cli.inputRequired": "This field is required. Please provide a value.",
   },
   pt: {
     "cli.help":
@@ -251,6 +253,8 @@ const dicts: Record<Lang, Dict> = {
     "rules.breakingRequiresFooter":
       "Mudança com quebra no código requer footer 'BREAKING CHANGE' detalhando a mudança",
     "rules.footerUnknown": "footer desconhecido: {key}",
+    "cli.inputExceedsLength": "Entrada excede o limite de {max} caracteres. Tente novamente.",
+    "cli.inputRequired": "Este campo é obrigatório. Por favor, forneça um valor.",
   },
   es: {
     "cli.help":
@@ -377,6 +381,9 @@ const dicts: Record<Lang, Dict> = {
     "rules.breakingRequiresFooter":
       "BREAKING CHANGE requiere el footer 'BREAKING CHANGE' con detalles",
     "rules.footerUnknown": "footer desconocido: {key}",
+    "cli.inputExceedsLength":
+      "La entrada excede el límite de {max} caracteres. Inténtelo de nuevo.",
+    "cli.inputRequired": "Este campo es obligatorio. Por favor, proporcione un valor.",
   },
 };
 

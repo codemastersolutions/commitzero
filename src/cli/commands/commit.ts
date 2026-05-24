@@ -1,16 +1,28 @@
 /* eslint-disable no-control-regex */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, isAbsolute } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import * as readline from "node:readline";
 import { inspect } from "node:util";
 import { formatMessage } from "../../core/formatter.js";
 import { defaultOptions, lintCommit, type ParsedCommit } from "../../core/rules.js";
 import { t, type Lang } from "../../i18n/index.js";
-import { resolveGitBin } from "../../utils/binaries.js";
+import { resolveGitBin, resolveNpmBin, resolvePnpmBin } from "../../utils/binaries.js";
+import {
+  createSafeChildEnv,
+  DEFAULT_PRECOMMIT_TIMEOUT_MS,
+  isExecutablePath,
+  parseCommandLine,
+  PRECOMMIT_TERMINATE_GRACE_MS,
+  sanitizeArgs,
+  SIGKILL,
+  SIGTERM,
+} from "../../utils/shared.js";
 import { c } from "../colors.js";
 import { select } from "./select.js";
+import { parseTimeToMs, formatDurationMs } from "../../utils/time.js";
+import { DEFAULT_LANG } from "../../i18n/index.js";
 
 type TestAnswerCtx = { answers: string[] | null; index: number; raw: string | null };
 function getGitBin(): string {
@@ -32,15 +44,17 @@ function initTestAnswerCtx(): TestAnswerCtx {
 function showSpinner(message: string): () => void {
   const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let i = 0;
-  process.stdout.write(message + " ");
-
-  const interval = setInterval(() => {
+  let interval: NodeJS.Timeout | null = setInterval(() => {
     process.stdout.write("\r" + message + " " + c.cyan(frames[i]));
     i = (i + 1) % frames.length;
   }, 100);
+  (interval as NodeJS.Timeout).unref?.();
 
   return () => {
-    clearInterval(interval);
+    if (interval) {
+      clearInterval(interval);
+      interval = null;
+    }
     process.stdout.write("\r" + message + " " + c.green("✓") + "\n");
   };
 }
@@ -74,7 +88,53 @@ type InteractiveCommitCfg = Partial<typeof defaultOptions> & {
   pushProgress?: boolean;
   uiAltScreen?: boolean;
   preCommitTimeout?: string | number;
+  preCommitCommands?: string[];
 };
+
+const TERM_SIGNAL = SIGTERM;
+const KILL_SIGNAL = SIGKILL;
+
+function resolveAllowedAliasExecutable(lower: string): string | null {
+  if (lower === "node" || lower === "node.exe") return process.execPath;
+  if (lower === "npm" || lower === "npm.exe" || lower === "npm.cmd") return resolveNpmBin();
+  if (lower === "pnpm" || lower === "pnpm.exe" || lower === "pnpm.cmd") return resolvePnpmBin();
+  if (lower === "git" || lower === "git.exe") return resolveGitBin();
+  return null;
+}
+
+function resolveWindowsSystemExecutable(name: string): string | null {
+  const sys32 = String.raw`C:\Windows\System32`;
+  const win = String.raw`C:\Windows`;
+  const suffixes = ["", ".exe", ".cmd", ".bat"];
+  for (const suf of suffixes) {
+    const fileName = `${name}${suf}`;
+    const candidate1 = join(sys32, fileName);
+    if (isExecutablePath(candidate1)) return candidate1;
+    const candidate2 = join(win, fileName);
+    if (isExecutablePath(candidate2)) return candidate2;
+  }
+  return null;
+}
+
+function resolveUnixSystemExecutable(name: string): string | null {
+  for (const base of ["/usr/bin", "/bin"]) {
+    const candidate = join(base, name);
+    if (isExecutablePath(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolvePreCommitExecutable(file: string): string | null {
+  const f = (file ?? "").trim();
+  if (!f) return null;
+  const lower = f.toLowerCase();
+  if (isAbsolute(f)) return isExecutablePath(f) ? f : null;
+  const alias = resolveAllowedAliasExecutable(lower);
+  if (alias) return alias;
+  return process.platform === "win32"
+    ? resolveWindowsSystemExecutable(f)
+    : resolveUnixSystemExecutable(f);
+}
 
 function resolveCliVersionSuffix(): string {
   try {
@@ -754,11 +814,93 @@ function writeAndPrintCommitMessage(lang: Lang, msg: string): void {
   console.log("\n" + msg + "\n");
 }
 
-function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined): number {
+async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined): Promise<number> {
+  const commands: string[] = Array.isArray(cfg?.preCommitCommands) ? cfg.preCommitCommands : [];
+  const timeoutMs = parseTimeToMs(
+    cfg?.preCommitTimeout ? String(cfg.preCommitTimeout) : undefined,
+    DEFAULT_PRECOMMIT_TIMEOUT_MS
+  );
+
+  for (const command of commands) {
+    const parsed = parseCommandLine(command);
+    if (!parsed) {
+      console.error(`Invalid pre-commit command: ${command}`);
+      return 1;
+    }
+    if (parsed.requiresShell) {
+      console.error(`Pre-commit command requires a shell and is not allowed: ${command}`);
+      return 1;
+    }
+
+    console.log(t(lang, "cli.preCommitRun", { cmd: command }));
+    const execPath = resolvePreCommitExecutable(parsed.file);
+    if (!execPath) {
+      console.error(`Pre-commit command is not allowed (requires absolute path): ${command}`);
+      return 1;
+    }
+
+    const child = spawn(execPath, sanitizeArgs(parsed.args), {
+      cwd: process.cwd(),
+      stdio: ["ignore", "pipe", "pipe"],
+      env: createSafeChildEnv(),
+    });
+    let timedOut = false;
+    let childOut = "";
+    let childErr = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      childOut += chunk.toString();
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      childErr += chunk.toString();
+    });
+    const startTs = Date.now();
+    const progress = setInterval(() => {
+      const elapsed = Date.now() - startTs;
+      process.stdout.write(
+        "\r" +
+          t(lang, "cli.preCommitRun", { cmd: command }) +
+          " — " +
+          t(lang, "cli.preCommitElapsed", { time: formatDurationMs(elapsed) })
+      );
+    }, 1000);
+    const killer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill(TERM_SIGNAL);
+        setTimeout(() => {
+          try {
+            child.kill(KILL_SIGNAL);
+          } catch {}
+        }, PRECOMMIT_TERMINATE_GRACE_MS);
+      } catch {}
+    }, timeoutMs);
+
+    const rc: number = await new Promise((resolve) => {
+      child.on("exit", (code: number | null) => resolve(typeof code === "number" ? code : 1));
+      child.on("error", () => resolve(1));
+    });
+
+    clearTimeout(killer);
+    clearInterval(progress);
+    process.stdout.write("\n");
+    if (childOut) process.stdout.write(childOut);
+    if (childErr) process.stderr.write(childErr);
+    if (timedOut) {
+      console.error(
+        t(lang, "cli.preCommitTimeout", { cmd: command, time: formatDurationMs(timeoutMs) })
+      );
+      return 1;
+    }
+    if (rc !== 0) {
+      console.error(t(lang, "cli.preCommitFail", { cmd: command }));
+      return 1;
+    }
+  }
+
   try {
-    const commitOut = runWithSpinner(t(lang, "commit.committing") || "Committing changes...", () =>
-      gitCommitEditMsg(cfg)
-    );
+    const stop = showSpinner(t(lang, "commit.committing") || "Committing changes...");
+    const commitOut = gitCommitEditMsg(cfg);
+    stop();
     console.log("");
     if (commitOut) process.stdout.write(commitOut);
     return pushAfterCommitIfNeeded(lang, cfg);
@@ -854,7 +996,7 @@ function askWithCharacterCount(
     const maxLengthValidator = (answer: string): boolean | string => {
       if (!maxLength) return true;
       if (answer.length <= maxLength) return true;
-      return `Entrada excede o limite de ${maxLength} caracteres. Tente novamente.`;
+      return t(lang ?? DEFAULT_LANG, "cli.inputExceedsLength", { max: maxLength }) as string;
     };
     if (typeof (stdin as NodeJS.ReadStream & { setRawMode?: unknown }).setRawMode !== "function") {
       askWithValidation(rl, q, maxLengthValidator, undefined, isRequired, lang, nextLineInput)
@@ -951,16 +1093,11 @@ function askWithCharacterCount(
     function handleEnter() {
       const sanitizedInput = sanitizeInputSafe(currentInput);
       if (maxLength && sanitizedInput.length > maxLength) {
-        showErrorAndContinue(
-          `Entrada excede o limite de ${maxLength} caracteres. Tente novamente.`
-        );
+        showErrorAndContinue(t(lang ?? DEFAULT_LANG, "cli.inputExceedsLength", { max: maxLength }));
         return;
       }
       if (isRequired && (!sanitizedInput || sanitizedInput.trim().length === 0)) {
-        const errorMessage = lang
-          ? t(lang, "commit.validation.required") ||
-            "Este campo é obrigatório. Por favor, forneça uma resposta."
-          : "Este campo é obrigatório. Por favor, forneça uma resposta.";
+        const errorMessage = t(lang ?? DEFAULT_LANG, "cli.inputRequired");
         showErrorAndContinue(errorMessage);
         return;
       }
