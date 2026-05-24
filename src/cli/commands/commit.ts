@@ -33,15 +33,17 @@ function initTestAnswerCtx(): TestAnswerCtx {
 function showSpinner(message: string): () => void {
   const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   let i = 0;
-  process.stdout.write(message + " ");
-
-  const interval = setInterval(() => {
+  let interval: NodeJS.Timeout | null = setInterval(() => {
     process.stdout.write("\r" + message + " " + c.cyan(frames[i]));
     i = (i + 1) % frames.length;
   }, 100);
+  (interval as NodeJS.Timeout).unref?.();
 
   return () => {
-    clearInterval(interval);
+    if (interval) {
+      clearInterval(interval);
+      interval = null;
+    }
     process.stdout.write("\r" + message + " " + c.green("✓") + "\n");
   };
 }
@@ -960,7 +962,6 @@ async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined):
     }
 
     console.log(t(lang, "cli.preCommitRun", { cmd: command }));
-    const startTs = Date.now();
     const execPath = resolvePreCommitExecutable(parsed.file);
     if (!execPath) {
       console.error(`Pre-commit command is not allowed (requires absolute path): ${command}`);
@@ -973,6 +974,15 @@ async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined):
       env: createSafeChildEnv(),
     });
     let timedOut = false;
+    let childOut = "";
+    let childErr = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      childOut += chunk.toString();
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      childErr += chunk.toString();
+    });
+    const startTs = Date.now();
     const progress = setInterval(() => {
       const elapsed = Date.now() - startTs;
       process.stdout.write(
@@ -1002,6 +1012,8 @@ async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined):
     clearTimeout(killer);
     clearInterval(progress);
     process.stdout.write("\n");
+    if (childOut) process.stdout.write(childOut);
+    if (childErr) process.stderr.write(childErr);
     if (timedOut) {
       console.error(
         t(lang, "cli.preCommitTimeout", { cmd: command, time: formatDurationMs(timeoutMs) })
