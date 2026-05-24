@@ -78,16 +78,25 @@ type InteractiveCommitCfg = Partial<typeof defaultOptions> & {
 
 function resolveCliVersionSuffix(): string {
   try {
-    const pkgPath1 = join(__dirname, "../../../../package.json");
-    const raw1 = readFileSync(pkgPath1, "utf8");
-    const pkg1 = JSON.parse(raw1);
-    return pkg1?.version ? ` v${pkg1.version}` : "";
+    const pkgPath = require.resolve("@codemastersolutions/commitzero/package.json");
+    const raw = readFileSync(pkgPath, "utf8");
+    const pkg = JSON.parse(raw);
+    return pkg?.version ? ` v${pkg.version}` : "";
   } catch {
     try {
-      const pkgPath2 = require.resolve("@codemastersolutions/commitzero/package.json");
-      const raw2 = readFileSync(pkgPath2, "utf8");
-      const pkg2 = JSON.parse(raw2);
-      return pkg2?.version ? ` v${pkg2.version}` : "";
+      const projPkgPath = join(process.cwd(), "package.json");
+      const projRaw = readFileSync(projPkgPath, "utf8");
+      const projPkg = JSON.parse(projRaw);
+      const depVersion =
+        projPkg?.dependencies?.["@codemastersolutions/commitzero"] ??
+        projPkg?.devDependencies?.["@codemastersolutions/commitzero"];
+      if (depVersion) return ` v${depVersion.replace(/^[\^~>=<]+/, "")}`;
+    } catch {}
+    try {
+      const pkgPath = join(__dirname, "../../../../package.json");
+      const raw = readFileSync(pkgPath, "utf8");
+      const pkg = JSON.parse(raw);
+      return pkg?.version ? ` v${pkg.version}` : "";
     } catch {
       const envVersion = process.env.npm_package_version;
       return envVersion ? ` v${envVersion}` : "";
@@ -178,15 +187,7 @@ async function promptCommitParts(
     lang,
     true
   );
-  const body = await askWithCharacterCount(
-    rl,
-    c.cyan(t(lang, "commit.prompt.body")),
-    500,
-    testCtx,
-    false,
-    lang,
-    true
-  );
+  const body = await askMultiline(rl, c.cyan(t(lang, "commit.prompt.body")), 2000, testCtx, lang);
 
   const yesNoValidator = createYesNoValidator(lang);
 
@@ -1043,6 +1044,175 @@ function askWithCharacterCount(
 
     stdin.on("data", onKeypress);
     process.on("SIGINT", onSigInt);
+  });
+}
+
+function askMultiline(
+  rl: readline.Interface,
+  q: string,
+  maxLength: number,
+  ctx: TestAnswerCtx,
+  _lang: Lang
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const readFromCtx = (): string | undefined => {
+      if (ctx?.answers && ctx.index < ctx.answers.length) {
+        const answer = ctx.answers[ctx.index++];
+        if (answer === "__SIGINT__") {
+          throw new Error("SIGINT");
+        }
+        return sanitizeInputSafe(answer);
+      }
+      if (ctx?.raw) {
+        if (ctx.raw.includes("__SIGINT__")) {
+          throw new Error("SIGINT");
+        }
+        return sanitizeInputSafe(ctx.raw);
+      }
+      return undefined;
+    };
+
+    const resolveFromCtxIfAny = (): boolean => {
+      try {
+        const fromCtx = readFromCtx();
+        if (fromCtx === undefined) return false;
+        resolve(fromCtx);
+        return true;
+      } catch (err) {
+        reject(err);
+        return true;
+      }
+    };
+
+    if (resolveFromCtxIfAny()) return;
+
+    const forceNonInteractive =
+      process.env.COMMITSKIP_INPUT_PROMPT === "1" ||
+      process.env.CI === "true" ||
+      process.env.NODE_TEST === "1";
+    const isInteractive = !!input.isTTY && !forceNonInteractive;
+
+    if (!isInteractive) {
+      try {
+        input.pause?.();
+      } catch {}
+      resolve("");
+      return;
+    }
+
+    console.log(q);
+    const lines: string[] = [];
+    let currentLine = "";
+
+    const clearLine = () => {
+      process.stdout.write("\r\x1b[K");
+    };
+
+    const printCurrentInput = () => {
+      clearLine();
+      const total = lines.reduce((acc, l) => acc + l.length, 0) + currentLine.length;
+      const countStr = c.gray(`(${total}/${maxLength})`);
+      const prefix = lines.length > 0 ? " | " : " > ";
+      process.stdout.write(countStr + prefix + currentLine);
+    };
+
+    const flushLines = () => {
+      process.stdout.write("\n");
+    };
+
+    const stdin = process.stdin;
+    const wasRaw = stdin.isRaw;
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+
+    printCurrentInput();
+
+    function onSigInt() {
+      cleanup();
+      reject(new Error("SIGINT"));
+    }
+
+    function cleanup() {
+      stdin.removeListener("data", onKeypress);
+      stdin.setRawMode(wasRaw);
+      if (!wasRaw) {
+        stdin.pause();
+      }
+      process.removeListener("SIGINT", onSigInt);
+    }
+
+    function onKeypress(key: string) {
+      if (key === "\u0003") {
+        cleanup();
+        reject(new Error("SIGINT"));
+        return;
+      }
+      if (key === "\u001b") {
+        cleanup();
+        process.stdout.write("\n");
+        resolve("");
+        return;
+      }
+      if (key === "\r" || key === "\n") {
+        flushLines();
+        if (currentLine.trim() === "" && lines.length === 0) {
+          cleanup();
+          process.stdout.write("\n");
+          resolve("");
+          return;
+        }
+        if (currentLine === ".") {
+          cleanup();
+          process.stdout.write("\n");
+          const bodyText = lines.join("\n").trim();
+          if (lines[0]?.trim() === "") {
+            resolve("");
+            return;
+          }
+          resolve(bodyText);
+          return;
+        }
+        const totalLength = lines.join("\n").length + currentLine.length;
+        if (currentLine.length > maxLength) {
+          showErrorAndContinue(
+            `Line exceeds ${maxLength} characters. Try a shorter line or type . to finish.`
+          );
+          return;
+        }
+        if (totalLength > maxLength) {
+          lines.push(currentLine);
+          currentLine = "";
+          printCurrentInput();
+          return;
+        }
+        lines.push(currentLine);
+        currentLine = "";
+        printCurrentInput();
+        return;
+      }
+      if (key === "\x7f" || key === "\b") {
+        if (currentLine.length > 0) {
+          currentLine = currentLine.slice(0, -1);
+          printCurrentInput();
+        }
+        return;
+      }
+      const codePoint = key.codePointAt(0);
+      if (key.startsWith("\u001b") || codePoint === undefined || codePoint < 32) return;
+      currentLine += key;
+      printCurrentInput();
+    }
+
+    stdin.on("data", onKeypress);
+    process.on("SIGINT", onSigInt);
+
+    function showErrorAndContinue(message: string) {
+      clearLine();
+      process.stdout.write("\n");
+      console.log(c.red(message));
+      printCurrentInput();
+    }
   });
 }
 

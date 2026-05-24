@@ -49,40 +49,57 @@ function isAllowedNonInteractiveGitCommit(): boolean {
 
 function getCurrentVersion(): string {
   try {
-    const pkgPath1 = join(__dirname, "../../../package.json");
-    const raw1 = readFileSync(pkgPath1, "utf8");
-    const pkg1 = JSON.parse(raw1);
-    if (pkg1?.version) return String(pkg1.version);
-  } catch {
-    try {
-      const pkgPath2 = require.resolve("@codemastersolutions/commitzero/package.json");
-      const raw2 = readFileSync(pkgPath2, "utf8");
-      const pkg2 = JSON.parse(raw2);
-      if (pkg2?.version) return String(pkg2.version);
-    } catch {
-      const envVersion = process.env.npm_package_version;
-      if (envVersion) return String(envVersion);
-    }
-  }
+    const pkgPath = require.resolve("@codemastersolutions/commitzero/package.json");
+    const raw = readFileSync(pkgPath, "utf8");
+    const pkg = JSON.parse(raw);
+    if (pkg?.version) return String(pkg.version);
+  } catch {}
+  try {
+    const projPkgPath = join(process.cwd(), "package.json");
+    const projRaw = readFileSync(projPkgPath, "utf8");
+    const projPkg = JSON.parse(projRaw);
+    const depVersion =
+      projPkg?.dependencies?.["@codemastersolutions/commitzero"] ??
+      projPkg?.devDependencies?.["@codemastersolutions/commitzero"];
+    if (depVersion) return String(depVersion.replace(/^[\^~>=<]+/, ""));
+  } catch {}
+  try {
+    const pkgPath = join(__dirname, "../../package.json");
+    const raw = readFileSync(pkgPath, "utf8");
+    const pkg = JSON.parse(raw);
+    if (pkg?.version) return String(pkg.version);
+  } catch {}
+  const envVersion = process.env.npm_package_version;
+  if (envVersion) return String(envVersion);
   return "";
 }
 
 function printHelp(lang: import("../i18n").Lang) {
   let version = "";
   try {
-    const pkgPath1 = join(__dirname, "../../../package.json");
-    const raw1 = readFileSync(pkgPath1, "utf8");
-    const pkg1 = JSON.parse(raw1);
-    version = pkg1?.version ? ` v${pkg1.version}` : "";
+    const pkgPath = require.resolve("@codemastersolutions/commitzero/package.json");
+    const raw = readFileSync(pkgPath, "utf8");
+    const pkg = JSON.parse(raw);
+    version = pkg?.version ? ` v${pkg.version}` : "";
   } catch {
     try {
-      const pkgPath2 = require.resolve("@codemastersolutions/commitzero/package.json");
-      const raw2 = readFileSync(pkgPath2, "utf8");
-      const pkg2 = JSON.parse(raw2);
-      version = pkg2?.version ? ` v${pkg2.version}` : "";
+      const projPkgPath = join(process.cwd(), "package.json");
+      const projRaw = readFileSync(projPkgPath, "utf8");
+      const projPkg = JSON.parse(projRaw);
+      const depVersion =
+        projPkg?.dependencies?.["@codemastersolutions/commitzero"] ??
+        projPkg?.devDependencies?.["@codemastersolutions/commitzero"];
+      if (depVersion) version = ` v${depVersion.replace(/^[\^~>=<]+/, "")}`;
     } catch {
-      const envVersion = process.env.npm_package_version;
-      if (envVersion) version = ` v${envVersion}`;
+      try {
+        const pkgPath = join(__dirname, "../../package.json");
+        const raw = readFileSync(pkgPath, "utf8");
+        const pkg = JSON.parse(raw);
+        version = pkg?.version ? ` v${pkg.version}` : "";
+      } catch {
+        const envVersion = process.env.npm_package_version;
+        if (envVersion) version = ` v${envVersion}`;
+      }
     }
   }
   console.log(t(lang, "cli.help", { version }));
