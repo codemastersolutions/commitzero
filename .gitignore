@@ -7,3 +7,5 @@ sonar
 coverage
 commitzero.config.custom.json
 .vscode
+.c8
+trash_rm_scripts/

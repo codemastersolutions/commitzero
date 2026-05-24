@@ -78,16 +78,25 @@ type InteractiveCommitCfg = Partial<typeof defaultOptions> & {
 
 function resolveCliVersionSuffix(): string {
   try {
-    const pkgPath1 = join(__dirname, "../../../../package.json");
-    const raw1 = readFileSync(pkgPath1, "utf8");
-    const pkg1 = JSON.parse(raw1);
-    return pkg1?.version ? ` v${pkg1.version}` : "";
+    const pkgPath = require.resolve("@codemastersolutions/commitzero/package.json");
+    const raw = readFileSync(pkgPath, "utf8");
+    const pkg = JSON.parse(raw);
+    return pkg?.version ? ` v${pkg.version}` : "";
   } catch {
     try {
-      const pkgPath2 = require.resolve("@codemastersolutions/commitzero/package.json");
-      const raw2 = readFileSync(pkgPath2, "utf8");
-      const pkg2 = JSON.parse(raw2);
-      return pkg2?.version ? ` v${pkg2.version}` : "";
+      const projPkgPath = join(process.cwd(), "package.json");
+      const projRaw = readFileSync(projPkgPath, "utf8");
+      const projPkg = JSON.parse(projRaw);
+      const depVersion =
+        projPkg?.dependencies?.["@codemastersolutions/commitzero"] ??
+        projPkg?.devDependencies?.["@codemastersolutions/commitzero"];
+      if (depVersion) return ` v${depVersion.replace(/^[\^~>=<]+/, "")}`;
+    } catch {}
+    try {
+      const pkgPath = join(__dirname, "../../../../package.json");
+      const raw = readFileSync(pkgPath, "utf8");
+      const pkg = JSON.parse(raw);
+      return pkg?.version ? ` v${pkg.version}` : "";
     } catch {
       const envVersion = process.env.npm_package_version;
       return envVersion ? ` v${envVersion}` : "";
