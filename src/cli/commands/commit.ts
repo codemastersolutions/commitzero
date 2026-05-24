@@ -1148,12 +1148,28 @@ function askMultiline(
         reject(new Error("SIGINT"));
         return;
       }
+      if (key === "\u001b") {
+        cleanup();
+        process.stdout.write("\n");
+        resolve("");
+        return;
+      }
       if (key === "\r" || key === "\n") {
         flushLines();
+        if (currentLine.trim() === "" && lines.length === 0) {
+          cleanup();
+          process.stdout.write("\n");
+          resolve("");
+          return;
+        }
         if (currentLine === ".") {
           cleanup();
           process.stdout.write("\n");
           const bodyText = lines.join("\n").trim();
+          if (lines[0]?.trim() === "") {
+            resolve("");
+            return;
+          }
           resolve(bodyText);
           return;
         }

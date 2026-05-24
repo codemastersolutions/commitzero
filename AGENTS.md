@@ -2,6 +2,10 @@
 
 **`@codemastersolutions/commitzero`** — Conventional Commits CLI / library. Zero runtime dependencies.
 
+## Readmes
+
+- All readme files (README.md, README.pt-br.md, README.es.md) should be updated with new implementations and project changes, including new commands, modifications, usage examples, and configuration details, when necessary, in their respective languages.
+
 ## Quick reference
 
 | Command                             | Description                                                        |
@@ -86,15 +90,10 @@ docs/               — HTML documentation site (separate Vite project)
 - SonarQube config in `sonar-project.properties` + `docker-compose.sonarqube.yml` (local infra).
 - README changes must be mirrored to `README.pt-BR.md` and `README.es.md` (source: English). Run `pnpm verify:readmes` to check.
 
-Always apply:
+Always apply the following skills:
 
-- backend
 - architect
 
-When working with backend frameworks:
-
-- nestjs OR fastify
-
-When reviewing:
+When reviewing, apply the following skills:
 
 - review + security + performance
