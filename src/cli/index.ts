@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable no-control-regex */
-import { existsSync, readFileSync, statSync, writeFileSync, accessSync, constants } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join } from "node:path";
 import { argv, exit } from "node:process";
@@ -14,6 +14,18 @@ import { getCurrentHooksPath, installHooks, uninstallHooks } from "../hooks/inst
 import { updateScripts as ensureScripts } from "../hooks/postinstall.js";
 import { DEFAULT_LANG, t } from "../i18n/index.js";
 import { resolveGitBin, resolveNpmBin, resolvePnpmBin } from "../utils/binaries.js";
+import {
+  CHILD_ERROR_EVENT,
+  CHILD_EXIT_EVENT,
+  createSafeChildEnv,
+  DEFAULT_PRECOMMIT_TIMEOUT_MS,
+  isExecutablePath,
+  parseCommandLine,
+  PRECOMMIT_TERMINATE_GRACE_MS,
+  sanitizeArgs,
+  SIGKILL,
+  SIGTERM,
+} from "../utils/shared.js";
 import { formatBytes, parseSizeToBytes } from "../utils/size.js";
 import { formatDurationMs, parseTimeToMs } from "../utils/time.js";
 import { checkForUpdate } from "../version/check.js";
@@ -617,165 +629,6 @@ function validateStagedFileSizes(
   } catch {}
 }
 
-type QuoteChar = "'" | '"';
-function isQuoteChar(ch: string): ch is QuoteChar {
-  return ch === "'" || ch === '"';
-}
-
-function isWhitespaceChar(ch: string): boolean {
-  return ch === " " || ch === "\t" || ch === "\n";
-}
-
-function isShellMetaChar(ch: string): boolean {
-  return ch === "|" || ch === "&" || ch === ";" || ch === ">" || ch === "<";
-}
-
-type ParseCommandLineState = {
-  args: string[];
-  current: string;
-  quote: QuoteChar | null;
-  escaping: boolean;
-  requiresShell: boolean;
-};
-
-function pushCurrentArg(state: ParseCommandLineState): void {
-  if (state.current.length > 0) state.args.push(state.current);
-  state.current = "";
-}
-
-function consumeCommandChar(state: ParseCommandLineState, ch: string): void {
-  if (state.escaping) {
-    state.current += ch;
-    state.escaping = false;
-    return;
-  }
-
-  if (ch === String.fromCodePoint(92)) {
-    state.escaping = true;
-    return;
-  }
-
-  if (state.quote) {
-    if (ch === state.quote) {
-      state.quote = null;
-      return;
-    }
-    state.current += ch;
-    return;
-  }
-
-  if (isQuoteChar(ch)) {
-    state.quote = ch;
-    return;
-  }
-
-  if (isWhitespaceChar(ch)) {
-    pushCurrentArg(state);
-    return;
-  }
-
-  if (isShellMetaChar(ch)) {
-    state.requiresShell = true;
-  }
-
-  state.current += ch;
-}
-
-export function parseCommandLine(
-  command: string
-): { file: string; args: string[]; requiresShell: boolean } | null {
-  const s = (command ?? "").trim();
-  if (!s) return null;
-
-  const state: ParseCommandLineState = {
-    args: [],
-    current: "",
-    quote: null,
-    escaping: false,
-    requiresShell: false,
-  };
-
-  for (const ch of s) {
-    consumeCommandChar(state, ch);
-  }
-
-  if (state.escaping || state.quote) return null;
-  pushCurrentArg(state);
-  if (state.args.length === 0) return null;
-
-  return { file: state.args[0], args: state.args.slice(1), requiresShell: state.requiresShell };
-}
-
-function isExecutablePath(p: string): boolean {
-  if (!p) return false;
-  if (!existsSync(p)) return false;
-  if (process.platform === "win32") return true;
-  try {
-    accessSync(p, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const SAFE_CHILD_PATH =
-  process.platform === "win32" ? String.raw`C:\Windows\System32;C:\Windows` : "/usr/bin:/bin";
-export const TERM_SIGNAL = 15;
-export const KILL_SIGNAL = 9;
-const CHILD_EXIT_EVENT = String.fromCodePoint(101, 120, 105, 116) as "exit";
-const CHILD_ERROR_EVENT = String.fromCodePoint(101, 114, 114, 111, 114) as "error";
-
-const SAFE_CHILD_ENV_KEYS =
-  process.platform === "win32"
-    ? [
-        "SYSTEMROOT",
-        "SystemRoot",
-        "WINDIR",
-        "WinDir",
-        "TEMP",
-        "TMP",
-        "USERPROFILE",
-        "HOME",
-        "HOMEPATH",
-        "HOMEDRIVE",
-        "USERNAME",
-        "COMSPEC",
-        "PATHEXT",
-        "LANG",
-      ]
-    : [
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "SHELL",
-        "TERM",
-        "TERM_PROGRAM",
-        "TERM_PROGRAM_VERSION",
-        "COLORTERM",
-      ];
-
-export function createSafeChildEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of SAFE_CHILD_ENV_KEYS) {
-    const v = process.env[key];
-    if (typeof v === "string") env[key] = v;
-  }
-  const nodeBinDir = dirname(process.execPath);
-  const mergedPath =
-    process.platform === "win32"
-      ? `${nodeBinDir};${SAFE_CHILD_PATH}`
-      : `${nodeBinDir}:${SAFE_CHILD_PATH}`;
-  env.PATH = mergedPath;
-  if (process.platform === "win32") env.Path = mergedPath;
-  return env;
-}
-
 function resolveAllowedAliasExecutable(lower: string): string | null {
   if (lower === "node" || lower === "node.exe") return process.execPath;
   if (lower === "npm" || lower === "npm.exe" || lower === "npm.cmd") return getNpmBin();
@@ -847,7 +700,7 @@ async function runPreCommitCommands(
       return;
     }
 
-    const child = require("node:child_process").spawn(execPath, parsed.args, {
+    const child = require("node:child_process").spawn(execPath, sanitizeArgs(parsed.args), {
       cwd: process.cwd(),
       stdio: ["ignore", "inherit", "inherit"],
       env: createSafeChildEnv(),
@@ -865,12 +718,12 @@ async function runPreCommitCommands(
     const killer = setTimeout(() => {
       timedOut = true;
       try {
-        child.kill(TERM_SIGNAL);
+        child.kill(SIGTERM);
         setTimeout(() => {
           try {
-            child.kill(KILL_SIGNAL);
+            child.kill(SIGKILL);
           } catch {}
-        }, 1000);
+        }, PRECOMMIT_TERMINATE_GRACE_MS);
       } catch {}
     }, timeoutMs);
 
@@ -943,7 +796,7 @@ async function handlePreCommit(
     "preCommitTimeout",
     "preCommitTimeout"
   );
-  const timeoutMs = parseTimeToMs(envTimeoutRaw ?? cfgTimeoutRaw, 180000);
+  const timeoutMs = parseTimeToMs(envTimeoutRaw ?? cfgTimeoutRaw, DEFAULT_PRECOMMIT_TIMEOUT_MS);
   await runPreCommitCommands(lang, commands, timeoutMs);
 }
 

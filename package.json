@@ -7,6 +7,9 @@
   "engines": {
     "node": ">=16"
   },
+  "overrides": {
+    "brace-expansion": ">=5.0.6"
+  },
   "homepage": "https://github.com/codemastersolutions/commitzero#readme",
   "bugs": {
     "url": "https://github.com/codemastersolutions/commitzero/issues"

@@ -1,7 +1,7 @@
 /* eslint-disable no-control-regex */
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, accessSync, constants } from "node:fs";
-import { join, isAbsolute, dirname } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, isAbsolute } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import * as readline from "node:readline";
 import { inspect } from "node:util";
@@ -9,9 +9,20 @@ import { formatMessage } from "../../core/formatter.js";
 import { defaultOptions, lintCommit, type ParsedCommit } from "../../core/rules.js";
 import { t, type Lang } from "../../i18n/index.js";
 import { resolveGitBin, resolveNpmBin, resolvePnpmBin } from "../../utils/binaries.js";
+import {
+  createSafeChildEnv,
+  DEFAULT_PRECOMMIT_TIMEOUT_MS,
+  isExecutablePath,
+  parseCommandLine,
+  PRECOMMIT_TERMINATE_GRACE_MS,
+  sanitizeArgs,
+  SIGKILL,
+  SIGTERM,
+} from "../../utils/shared.js";
 import { c } from "../colors.js";
 import { select } from "./select.js";
 import { parseTimeToMs, formatDurationMs } from "../../utils/time.js";
+import { DEFAULT_LANG } from "../../i18n/index.js";
 
 type TestAnswerCtx = { answers: string[] | null; index: number; raw: string | null };
 function getGitBin(): string {
@@ -80,73 +91,8 @@ type InteractiveCommitCfg = Partial<typeof defaultOptions> & {
   preCommitCommands?: string[];
 };
 
-const SAFE_CHILD_PATH =
-  process.platform === "win32" ? String.raw`C:\Windows\System32;C:\Windows` : "/usr/bin:/bin";
-const TERM_SIGNAL = 15;
-const KILL_SIGNAL = 9;
-
-const SAFE_CHILD_ENV_KEYS =
-  process.platform === "win32"
-    ? [
-        "SYSTEMROOT",
-        "SystemRoot",
-        "WINDIR",
-        "WinDir",
-        "TEMP",
-        "TMP",
-        "USERPROFILE",
-        "HOME",
-        "HOMEPATH",
-        "HOMEDRIVE",
-        "USERNAME",
-        "COMSPEC",
-        "PATHEXT",
-        "LANG",
-      ]
-    : [
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "SHELL",
-        "TERM",
-        "TERM_PROGRAM",
-        "TERM_PROGRAM_VERSION",
-        "COLORTERM",
-      ];
-
-function createSafeChildEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const key of SAFE_CHILD_ENV_KEYS) {
-    const v = process.env[key];
-    if (typeof v === "string") env[key] = v;
-  }
-  const nodeBinDir = dirname(process.execPath);
-  const mergedPath =
-    process.platform === "win32"
-      ? `${nodeBinDir};${SAFE_CHILD_PATH}`
-      : `${nodeBinDir}:${SAFE_CHILD_PATH}`;
-  env.PATH = mergedPath;
-  if (process.platform === "win32") env.Path = mergedPath;
-  return env;
-}
-
-function isExecutablePath(p: string): boolean {
-  if (!p) return false;
-  if (!existsSync(p)) return false;
-  if (process.platform === "win32") return true;
-  try {
-    accessSync(p, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const TERM_SIGNAL = SIGTERM;
+const KILL_SIGNAL = SIGKILL;
 
 function resolveAllowedAliasExecutable(lower: string): string | null {
   if (lower === "node" || lower === "node.exe") return process.execPath;
@@ -188,81 +134,6 @@ function resolvePreCommitExecutable(file: string): string | null {
   return process.platform === "win32"
     ? resolveWindowsSystemExecutable(f)
     : resolveUnixSystemExecutable(f);
-}
-
-interface ParseCommandLineState {
-  args: string[];
-  current: string;
-  quote: string | null;
-  escaping: boolean;
-  requiresShell: boolean;
-}
-
-function consumeCommandChar(state: ParseCommandLineState, ch: string): void {
-  if (state.escaping) {
-    state.current += ch;
-    state.escaping = false;
-    return;
-  }
-  if (ch === "\\") {
-    state.escaping = true;
-    return;
-  }
-  if (state.quote) {
-    if (ch === state.quote) {
-      state.quote = null;
-    } else {
-      state.current += ch;
-    }
-    return;
-  }
-  if (ch === '"' || ch === "'") {
-    state.quote = ch;
-    return;
-  }
-  if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-    if (state.current.length > 0) {
-      state.args.push(state.current);
-      state.current = "";
-    }
-    return;
-  }
-  if (ch === "$") {
-    state.requiresShell = true;
-  }
-  state.current += ch;
-}
-
-function pushCurrentArg(state: ParseCommandLineState): void {
-  if (state.current.length > 0) {
-    state.args.push(state.current);
-    state.current = "";
-  }
-}
-
-function parseCommandLine(
-  command: string
-): { file: string; args: string[]; requiresShell: boolean } | null {
-  const s = (command ?? "").trim();
-  if (!s) return null;
-
-  const state: ParseCommandLineState = {
-    args: [],
-    current: "",
-    quote: null,
-    escaping: false,
-    requiresShell: false,
-  };
-
-  for (const ch of s) {
-    consumeCommandChar(state, ch);
-  }
-
-  if (state.escaping || state.quote) return null;
-  pushCurrentArg(state);
-  if (state.args.length === 0) return null;
-
-  return { file: state.args[0], args: state.args.slice(1), requiresShell: state.requiresShell };
 }
 
 function resolveCliVersionSuffix(): string {
@@ -947,7 +818,7 @@ async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined):
   const commands: string[] = Array.isArray(cfg?.preCommitCommands) ? cfg.preCommitCommands : [];
   const timeoutMs = parseTimeToMs(
     cfg?.preCommitTimeout ? String(cfg.preCommitTimeout) : undefined,
-    180000
+    DEFAULT_PRECOMMIT_TIMEOUT_MS
   );
 
   for (const command of commands) {
@@ -968,7 +839,7 @@ async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined):
       return 1;
     }
 
-    const child = spawn(execPath, parsed.args, {
+    const child = spawn(execPath, sanitizeArgs(parsed.args), {
       cwd: process.cwd(),
       stdio: ["ignore", "pipe", "pipe"],
       env: createSafeChildEnv(),
@@ -1000,7 +871,7 @@ async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined):
           try {
             child.kill(KILL_SIGNAL);
           } catch {}
-        }, 1000);
+        }, PRECOMMIT_TERMINATE_GRACE_MS);
       } catch {}
     }, timeoutMs);
 
@@ -1125,7 +996,7 @@ function askWithCharacterCount(
     const maxLengthValidator = (answer: string): boolean | string => {
       if (!maxLength) return true;
       if (answer.length <= maxLength) return true;
-      return `Entrada excede o limite de ${maxLength} caracteres. Tente novamente.`;
+      return t(lang ?? DEFAULT_LANG, "cli.inputExceedsLength", { max: maxLength }) as string;
     };
     if (typeof (stdin as NodeJS.ReadStream & { setRawMode?: unknown }).setRawMode !== "function") {
       askWithValidation(rl, q, maxLengthValidator, undefined, isRequired, lang, nextLineInput)
@@ -1222,16 +1093,11 @@ function askWithCharacterCount(
     function handleEnter() {
       const sanitizedInput = sanitizeInputSafe(currentInput);
       if (maxLength && sanitizedInput.length > maxLength) {
-        showErrorAndContinue(
-          `Entrada excede o limite de ${maxLength} caracteres. Tente novamente.`
-        );
+        showErrorAndContinue(t(lang ?? DEFAULT_LANG, "cli.inputExceedsLength", { max: maxLength }));
         return;
       }
       if (isRequired && (!sanitizedInput || sanitizedInput.trim().length === 0)) {
-        const errorMessage = lang
-          ? t(lang, "commit.validation.required") ||
-            "Este campo é obrigatório. Por favor, forneça uma resposta."
-          : "Este campo é obrigatório. Por favor, forneça uma resposta.";
+        const errorMessage = t(lang ?? DEFAULT_LANG, "cli.inputRequired");
         showErrorAndContinue(errorMessage);
         return;
       }
