@@ -8,9 +8,6 @@ importers:
 
   .:
     devDependencies:
-      '@codemastersolutions/commitzero':
-        specifier: ^0.0.51
-        version: 0.0.51
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.3.0)
@@ -50,11 +47,6 @@ packages:
   '@bcoe/v8-coverage@1.0.2':
     resolution: {integrity: sha512-6zABk/ECA/QYSCQ1NGiVwwbQerUCZ+TQbp64Q3AgmfNvurHH0j8TtXa1qbShXA6qqkpAj4V5W8pP6mLe1mcMqA==}
     engines: {node: '>=18'}
-
-  '@codemastersolutions/commitzero@0.0.51':
-    resolution: {integrity: sha512-XunzaZ4yKE52oqJv/v4Yj64YXvkEis/QYueR1WimbdGrk7KaEg1YpkPeFMF+7MTNddL+3aubnsmmERmAoiWglg==}
-    engines: {node: '>=16'}
-    hasBin: true
 
   '@esbuild/aix-ppc64@0.27.7':
     resolution: {integrity: sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg==}
@@ -856,8 +848,6 @@ packages:
 snapshots:
 
   '@bcoe/v8-coverage@1.0.2': {}
-
-  '@codemastersolutions/commitzero@0.0.51': {}
 
   '@esbuild/aix-ppc64@0.27.7':
     optional: true

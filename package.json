@@ -61,7 +61,7 @@
     "preuninstall": "node ./scripts/cleanup-shim.js || true",
     "uninstall": "node ./scripts/cleanup-shim.js || true",
     "postuninstall": "node ./scripts/cleanup-shim.js || true",
-    "commitzero": "commitzero",
+    "commitzero": "pnpm run pretest && chmod +x dist/cjs/cli/index.js && ./dist/cjs/cli/index.js",
     "commitzero:install": "pnpm run commitzero install-hooks",
     "commitzero:uninstall": "pnpm run commitzero uninstall-hooks",
     "commit": "pnpm run commitzero commit",
@@ -92,7 +92,6 @@
     "CHANGELOG.md"
   ],
   "devDependencies": {
-    "@codemastersolutions/commitzero": "^0.0.51",
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.12.2",
     "c8": "^11.0.0",
