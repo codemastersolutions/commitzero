@@ -66,7 +66,7 @@ const dicts: Record<Lang, Dict> = {
     "commit.prompt.type": "Type ({types}): ",
     "commit.prompt.scope": "Scope (optional, empty for none): ",
     "commit.prompt.subject": "Subject (short, imperative): ",
-    "commit.prompt.body": "Body (optional, multi-line not supported; press Enter to skip): ",
+    "commit.prompt.body": "Body (optional, multi-line supported; type . on a line to finish): ",
     "commit.prompt.breaking": "Breaking change? (y/N): ",
     "commit.prompt.breakingDetails": "Provide BREAKING CHANGE details (footer): ",
     "commit.created": "Commit message created at .git/COMMIT_EDITMSG:\n\n{msg}",
@@ -190,7 +190,7 @@ const dicts: Record<Lang, Dict> = {
     "commit.prompt.scope": "Escopo (opcional, vazio para nenhum): ",
     "commit.prompt.subject": "Assunto (curto, imperativo): ",
     "commit.prompt.body":
-      "Corpo (opcional, sem suporte a múltiplas linhas; pressione Enter para pular): ",
+      "Corpo (opcional, suporte a múltiplas linhas; digite . em uma linha para finalizar): ",
     "commit.prompt.breaking": "Mudança provoca quebra no código? (y/N): ",
     "commit.prompt.breakingDetails": "Forneça detalhes da mudança (rodapé): ",
     "commit.created": "Mensagem de commit criada em .git/COMMIT_EDITMSG:\n\n{msg}",
@@ -315,7 +315,7 @@ const dicts: Record<Lang, Dict> = {
     "commit.prompt.scope": "Alcance (opcional, vacío para ninguno): ",
     "commit.prompt.subject": "Asunto (corto, imperativo): ",
     "commit.prompt.body":
-      "Cuerpo (opcional, sin soporte para múltiples líneas; presione Enter para omitir): ",
+      "Cuerpo (opcional, con soporte para múltiples líneas; escriba . en una línea para finalizar): ",
     "commit.prompt.breaking": "¿Cambio rompedor? (y/N): ",
     "commit.prompt.breakingDetails": "Proporcione detalles de BREAKING CHANGE (pie de página): ",
     "commit.created": "Mensaje de commit creado en .git/COMMIT_EDITMSG:\n\n{msg}",
