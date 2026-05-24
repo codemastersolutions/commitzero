@@ -1,16 +1,17 @@
 /* eslint-disable no-control-regex */
-import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, writeFileSync, existsSync, accessSync, constants } from "node:fs";
+import { join, isAbsolute, dirname } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import * as readline from "node:readline";
 import { inspect } from "node:util";
 import { formatMessage } from "../../core/formatter.js";
 import { defaultOptions, lintCommit, type ParsedCommit } from "../../core/rules.js";
 import { t, type Lang } from "../../i18n/index.js";
-import { resolveGitBin } from "../../utils/binaries.js";
+import { resolveGitBin, resolveNpmBin, resolvePnpmBin } from "../../utils/binaries.js";
 import { c } from "../colors.js";
 import { select } from "./select.js";
+import { parseTimeToMs, formatDurationMs } from "../../utils/time.js";
 
 type TestAnswerCtx = { answers: string[] | null; index: number; raw: string | null };
 function getGitBin(): string {
@@ -74,7 +75,193 @@ type InteractiveCommitCfg = Partial<typeof defaultOptions> & {
   pushProgress?: boolean;
   uiAltScreen?: boolean;
   preCommitTimeout?: string | number;
+  preCommitCommands?: string[];
 };
+
+const SAFE_CHILD_PATH =
+  process.platform === "win32" ? String.raw`C:\Windows\System32;C:\Windows` : "/usr/bin:/bin";
+const TERM_SIGNAL = 15;
+const KILL_SIGNAL = 9;
+
+const SAFE_CHILD_ENV_KEYS =
+  process.platform === "win32"
+    ? [
+        "SYSTEMROOT",
+        "SystemRoot",
+        "WINDIR",
+        "WinDir",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "HOME",
+        "HOMEPATH",
+        "HOMEDRIVE",
+        "USERNAME",
+        "COMSPEC",
+        "PATHEXT",
+        "LANG",
+      ]
+    : [
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "SHELL",
+        "TERM",
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "COLORTERM",
+      ];
+
+function createSafeChildEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of SAFE_CHILD_ENV_KEYS) {
+    const v = process.env[key];
+    if (typeof v === "string") env[key] = v;
+  }
+  const nodeBinDir = dirname(process.execPath);
+  const mergedPath =
+    process.platform === "win32"
+      ? `${nodeBinDir};${SAFE_CHILD_PATH}`
+      : `${nodeBinDir}:${SAFE_CHILD_PATH}`;
+  env.PATH = mergedPath;
+  if (process.platform === "win32") env.Path = mergedPath;
+  return env;
+}
+
+function isExecutablePath(p: string): boolean {
+  if (!p) return false;
+  if (!existsSync(p)) return false;
+  if (process.platform === "win32") return true;
+  try {
+    accessSync(p, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveAllowedAliasExecutable(lower: string): string | null {
+  if (lower === "node" || lower === "node.exe") return process.execPath;
+  if (lower === "npm" || lower === "npm.exe" || lower === "npm.cmd") return resolveNpmBin();
+  if (lower === "pnpm" || lower === "pnpm.exe" || lower === "pnpm.cmd") return resolvePnpmBin();
+  if (lower === "git" || lower === "git.exe") return resolveGitBin();
+  return null;
+}
+
+function resolveWindowsSystemExecutable(name: string): string | null {
+  const sys32 = String.raw`C:\Windows\System32`;
+  const win = String.raw`C:\Windows`;
+  const suffixes = ["", ".exe", ".cmd", ".bat"];
+  for (const suf of suffixes) {
+    const fileName = `${name}${suf}`;
+    const candidate1 = join(sys32, fileName);
+    if (isExecutablePath(candidate1)) return candidate1;
+    const candidate2 = join(win, fileName);
+    if (isExecutablePath(candidate2)) return candidate2;
+  }
+  return null;
+}
+
+function resolveUnixSystemExecutable(name: string): string | null {
+  for (const base of ["/usr/bin", "/bin"]) {
+    const candidate = join(base, name);
+    if (isExecutablePath(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolvePreCommitExecutable(file: string): string | null {
+  const f = (file ?? "").trim();
+  if (!f) return null;
+  const lower = f.toLowerCase();
+  if (isAbsolute(f)) return isExecutablePath(f) ? f : null;
+  const alias = resolveAllowedAliasExecutable(lower);
+  if (alias) return alias;
+  return process.platform === "win32"
+    ? resolveWindowsSystemExecutable(f)
+    : resolveUnixSystemExecutable(f);
+}
+
+interface ParseCommandLineState {
+  args: string[];
+  current: string;
+  quote: string | null;
+  escaping: boolean;
+  requiresShell: boolean;
+}
+
+function consumeCommandChar(state: ParseCommandLineState, ch: string): void {
+  if (state.escaping) {
+    state.current += ch;
+    state.escaping = false;
+    return;
+  }
+  if (ch === "\\") {
+    state.escaping = true;
+    return;
+  }
+  if (state.quote) {
+    if (ch === state.quote) {
+      state.quote = null;
+    } else {
+      state.current += ch;
+    }
+    return;
+  }
+  if (ch === '"' || ch === "'") {
+    state.quote = ch;
+    return;
+  }
+  if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+    if (state.current.length > 0) {
+      state.args.push(state.current);
+      state.current = "";
+    }
+    return;
+  }
+  if (ch === "$") {
+    state.requiresShell = true;
+  }
+  state.current += ch;
+}
+
+function pushCurrentArg(state: ParseCommandLineState): void {
+  if (state.current.length > 0) {
+    state.args.push(state.current);
+    state.current = "";
+  }
+}
+
+function parseCommandLine(
+  command: string
+): { file: string; args: string[]; requiresShell: boolean } | null {
+  const s = (command ?? "").trim();
+  if (!s) return null;
+
+  const state: ParseCommandLineState = {
+    args: [],
+    current: "",
+    quote: null,
+    escaping: false,
+    requiresShell: false,
+  };
+
+  for (const ch of s) {
+    consumeCommandChar(state, ch);
+  }
+
+  if (state.escaping || state.quote) return null;
+  pushCurrentArg(state);
+  if (state.args.length === 0) return null;
+
+  return { file: state.args[0], args: state.args.slice(1), requiresShell: state.requiresShell };
+}
 
 function resolveCliVersionSuffix(): string {
   try {
@@ -754,11 +941,83 @@ function writeAndPrintCommitMessage(lang: Lang, msg: string): void {
   console.log("\n" + msg + "\n");
 }
 
-function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined): number {
+async function commitAndPush(lang: Lang, cfg: InteractiveCommitCfg | undefined): Promise<number> {
+  const commands: string[] = Array.isArray(cfg?.preCommitCommands) ? cfg.preCommitCommands : [];
+  const timeoutMs = parseTimeToMs(
+    cfg?.preCommitTimeout ? String(cfg.preCommitTimeout) : undefined,
+    180000
+  );
+
+  for (const command of commands) {
+    const parsed = parseCommandLine(command);
+    if (!parsed) {
+      console.error(`Invalid pre-commit command: ${command}`);
+      return 1;
+    }
+    if (parsed.requiresShell) {
+      console.error(`Pre-commit command requires a shell and is not allowed: ${command}`);
+      return 1;
+    }
+
+    console.log(t(lang, "cli.preCommitRun", { cmd: command }));
+    const startTs = Date.now();
+    const execPath = resolvePreCommitExecutable(parsed.file);
+    if (!execPath) {
+      console.error(`Pre-commit command is not allowed (requires absolute path): ${command}`);
+      return 1;
+    }
+
+    const child = spawn(execPath, parsed.args, {
+      cwd: process.cwd(),
+      stdio: ["ignore", "pipe", "pipe"],
+      env: createSafeChildEnv(),
+    });
+    let timedOut = false;
+    const progress = setInterval(() => {
+      const elapsed = Date.now() - startTs;
+      process.stdout.write(
+        "\r" +
+          t(lang, "cli.preCommitRun", { cmd: command }) +
+          " — " +
+          t(lang, "cli.preCommitElapsed", { time: formatDurationMs(elapsed) })
+      );
+    }, 1000);
+    const killer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill(TERM_SIGNAL);
+        setTimeout(() => {
+          try {
+            child.kill(KILL_SIGNAL);
+          } catch {}
+        }, 1000);
+      } catch {}
+    }, timeoutMs);
+
+    const rc: number = await new Promise((resolve) => {
+      child.on("exit", (code: number | null) => resolve(typeof code === "number" ? code : 1));
+      child.on("error", () => resolve(1));
+    });
+
+    clearTimeout(killer);
+    clearInterval(progress);
+    process.stdout.write("\n");
+    if (timedOut) {
+      console.error(
+        t(lang, "cli.preCommitTimeout", { cmd: command, time: formatDurationMs(timeoutMs) })
+      );
+      return 1;
+    }
+    if (rc !== 0) {
+      console.error(t(lang, "cli.preCommitFail", { cmd: command }));
+      return 1;
+    }
+  }
+
   try {
-    const commitOut = runWithSpinner(t(lang, "commit.committing") || "Committing changes...", () =>
-      gitCommitEditMsg(cfg)
-    );
+    const stop = showSpinner(t(lang, "commit.committing") || "Committing changes...");
+    const commitOut = gitCommitEditMsg(cfg);
+    stop();
     console.log("");
     if (commitOut) process.stdout.write(commitOut);
     return pushAfterCommitIfNeeded(lang, cfg);
