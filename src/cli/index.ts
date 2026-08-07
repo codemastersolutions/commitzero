@@ -14,6 +14,7 @@ import { getCurrentHooksPath, installHooks, uninstallHooks } from "../hooks/inst
 import { updateScripts as ensureScripts } from "../hooks/postinstall.js";
 import { DEFAULT_LANG, t } from "../i18n/index.js";
 import { resolveGitBin, resolveNpmBin, resolvePnpmBin } from "../utils/binaries.js";
+import { gitPathExists, resolveGitPathOrFallback } from "../utils/git-path.js";
 import {
   CHILD_ERROR_EVENT,
   CHILD_EXIT_EVENT,
@@ -50,11 +51,11 @@ function getPnpmBin(): string {
 
 function isAllowedNonInteractiveGitCommit(): boolean {
   try {
-    if (existsSync(".git/MERGE_HEAD") || existsSync(".git/MERGE_MSG")) return true;
-    if (existsSync(".git/CHERRY_PICK_HEAD")) return true;
-    if (existsSync(".git/REVERT_HEAD")) return true;
-    if (existsSync(".git/REBASE_HEAD")) return true;
-    if (existsSync(".git/rebase-apply") || existsSync(".git/rebase-merge")) return true;
+    if (gitPathExists("MERGE_HEAD") || gitPathExists("MERGE_MSG")) return true;
+    if (gitPathExists("CHERRY_PICK_HEAD")) return true;
+    if (gitPathExists("REVERT_HEAD")) return true;
+    if (gitPathExists("REBASE_HEAD")) return true;
+    if (gitPathExists("rebase-apply") || gitPathExists("rebase-merge")) return true;
   } catch {}
   return false;
 }
@@ -362,7 +363,8 @@ function enforceCommitZeroIfConfigured(lang: import("../i18n").Lang, userConfig:
 async function handleCheck(lang: import("../i18n").Lang, userConfig: UserConfig): Promise<void> {
   try {
     enforceCommitZeroIfConfigured(lang, userConfig);
-    const message = readFileSync(".git/COMMIT_EDITMSG", "utf8");
+    const editMsgPath = resolveGitPathOrFallback("COMMIT_EDITMSG");
+    const message = readFileSync(editMsgPath, "utf8");
     const parsed = parseMessage(sanitizeInput(message));
     const optsUsed = { ...defaultOptions, ...userConfig, language: lang };
     const result = lintCommit(parsed, optsUsed);

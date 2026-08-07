@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveGitBin } from "../utils/binaries.js";
+import { getGitDir, resolveGitPath } from "../utils/git-path.js";
 import {
   commitMsgScript,
   HOOK_HEADER,
@@ -62,11 +63,10 @@ function isProjectRoot(): boolean {
 }
 
 export function getCurrentHooksPath(baseDir?: string): string | null {
-  // Se um diretório base foi fornecido, só consideramos configuração local se for um
-  // repositório Git real (presença de .git/config). Caso contrário, retornamos null.
   if (baseDir) {
     try {
-      const hasLocalConfig = existsSync(join(baseDir, ".git", "config"));
+      const resolvedGitDir = getGitDir(baseDir);
+      const hasLocalConfig = resolvedGitDir ? existsSync(join(resolvedGitDir, "config")) : false;
       if (!hasLocalConfig) {
         return null;
       }
@@ -165,12 +165,18 @@ function tryConfigureHooksPath(wantHooksPath: string): string | null {
   }
 }
 
+function resolveDefaultHooksDir(): string {
+  const fromGit = resolveGitPath("hooks");
+  if (fromGit) return fromGit;
+  return join(process.cwd(), ".git", "hooks");
+}
+
 function resolveHookDir(opts: HookOptions): string {
   if (opts.hookDir) return opts.hookDir;
   const currentHooksPath = getCurrentHooksPath();
   const wantCommitZeroPath = ".commitzero/hooks";
   if (!currentHooksPath) {
-    return tryConfigureHooksPath(wantCommitZeroPath) ?? join(".git", "hooks");
+    return tryConfigureHooksPath(wantCommitZeroPath) ?? resolveDefaultHooksDir();
   }
   if (opts.forceOverride && !isCommitZeroHooksPath(currentHooksPath)) {
     return tryConfigureHooksPath(wantCommitZeroPath) ?? currentHooksPath;
@@ -206,7 +212,7 @@ export function installHooks(opts: HookOptions = {}) {
 function resolveUninstallHookDir(opts: HookOptions): string {
   if (opts.hookDir) return opts.hookDir;
   const currentHooksPath = getCurrentHooksPath();
-  if (!currentHooksPath) return join(".git", "hooks");
+  if (!currentHooksPath) return resolveDefaultHooksDir();
   return currentHooksPath.startsWith("/")
     ? currentHooksPath
     : join(process.cwd(), currentHooksPath);

@@ -8,7 +8,7 @@ Conventional Commits validator with interactive CLI, Git hooks management, and i
 - **Type:** CLI Tool / Library
 - **Version:** 0.0.51
 - **Node.js:** >= 16
-- **Package Manager:** pnpm (v10.33.4)
+- **Package Manager:** pnpm (v11.20.0)
 
 ## Tech Stack
 
@@ -55,31 +55,31 @@ Conventional Commits validator with interactive CLI, Git hooks management, and i
 
 ## CLI Commands
 
-| Command | Description |
-|---------|-------------|
-| `commitzero init` | Initialize configuration |
-| `commitzero lint -m <msg>` | Lint a commit message |
-| `commitzero lint --file <path>` | Lint a commit file |
-| `commitzero check` | Validate current COMMIT_EDITMSG |
-| `commitzero install-hooks` | Install Git hooks |
-| `commitzero uninstall-hooks` | Uninstall Git hooks |
-| `commitzero cleanup` | Clean up managed hook blocks |
-| `commitzero commit` | Interactive commit flow |
-| `commitzero pre-commit [add\|remove] <cmd>` | Manage pre-commit commands |
+| Command                                     | Description                     |
+| ------------------------------------------- | ------------------------------- |
+| `commitzero init`                           | Initialize configuration        |
+| `commitzero lint -m <msg>`                  | Lint a commit message           |
+| `commitzero lint --file <path>`             | Lint a commit file              |
+| `commitzero check`                          | Validate current COMMIT_EDITMSG |
+| `commitzero install-hooks`                  | Install Git hooks               |
+| `commitzero uninstall-hooks`                | Uninstall Git hooks             |
+| `commitzero cleanup`                        | Clean up managed hook blocks    |
+| `commitzero commit`                         | Interactive commit flow         |
+| `commitzero pre-commit [add\|remove] <cmd>` | Manage pre-commit commands      |
 
 ## Library API
 
 ```typescript
 // Parser - Parse commit message into structured object
-import { parseMessage } from './core/parser';
+import { parseMessage } from "./core/parser";
 const parsed = parseMessage("feat(scope): add new feature");
 
 // Rules - Validate commit against rules
-import { lintCommit } from './core/rules';
+import { lintCommit } from "./core/rules";
 const result = lintCommit(parsed, { types, scopes, requireScope: true });
 
 // Formatter - Reconstruct commit string from parsed object
-import { formatMessage } from './core/formatter';
+import { formatMessage } from "./core/formatter";
 const message = formatMessage(parsed);
 ```
 
@@ -103,13 +103,13 @@ File: `commitzero.config.json` or `commitzero.config.custom.json`
 
 ## npm Scripts
 
-| Script | Purpose |
-|--------|---------|
-| `build` | Compile ESM + CJS |
-| `test` | Run unit + integration tests |
-| `coverage` | Tests with coverage report |
-| `lint` / `lint:fix` | Lint / auto-fix |
-| `format` / `format:check` | Format / check formatting |
+| Script                    | Purpose                      |
+| ------------------------- | ---------------------------- |
+| `build`                   | Compile ESM + CJS            |
+| `test`                    | Run unit + integration tests |
+| `coverage`                | Tests with coverage report   |
+| `lint` / `lint:fix`       | Lint / auto-fix              |
+| `format` / `format:check` | Format / check formatting    |
 
 ## Coding Conventions
 

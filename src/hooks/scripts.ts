@@ -1,10 +1,16 @@
 export const HOOK_HEADER = "# CommitZero managed block";
 
+const HOOKS_DIR_RESOLVER = `
+  GIT_HOOKS_DIR="$(git rev-parse --git-path hooks 2>/dev/null || true)"
+  if [ -z "$GIT_HOOKS_DIR" ]; then
+    GIT_HOOKS_DIR=".git/hooks"
+  fi
+`;
+
 export function commitMsgScript(): string {
   const lines: string[] = [
     "#!/bin/sh",
     "set -eu",
-    // Pre-define managed block markers to avoid unset var errors under `set -u`
     "START_MARK='" + HOOK_HEADER + " START'",
     "END_MARK='" + HOOK_HEADER + " END'",
     HOOK_HEADER + " START",
@@ -28,16 +34,17 @@ export function commitMsgScript(): string {
     '      \' "$F" > "$F.tmp" && mv "$F.tmp" "$F" && chmod +x "$F" || true',
     "    fi",
     "  }",
-    '  cleanup_file ".git/hooks/commit-msg"',
-    '  cleanup_file ".git/hooks/prepare-commit-msg"',
+    HOOKS_DIR_RESOLVER,
+    '  cleanup_file "${GIT_HOOKS_DIR}/commit-msg"',
+    '  cleanup_file "${GIT_HOOKS_DIR}/prepare-commit-msg"',
     "",
     "  # If hooks don't exist or managed blocks were removed, stay quiet and allow commit",
-    '  if [ ! -f ".git/hooks/commit-msg" ] && [ ! -f ".git/hooks/prepare-commit-msg" ]; then',
+    '  if [ ! -f "${GIT_HOOKS_DIR}/commit-msg" ] && [ ! -f "${GIT_HOOKS_DIR}/prepare-commit-msg" ]; then',
     "    exit 0",
     "  fi",
-    String.raw`  if ! grep -q "$START_MARK" ".git/hooks/commit-msg" 2>/dev/null && ` +
+    '  if ! grep -q "$START_MARK" "${GIT_HOOKS_DIR}/commit-msg" 2>/dev/null && ' +
       String.fromCodePoint(92),
-    '     ! grep -q "$START_MARK" ".git/hooks/prepare-commit-msg" 2>/dev/null; then',
+    '     ! grep -q "$START_MARK" "${GIT_HOOKS_DIR}/prepare-commit-msg" 2>/dev/null; then',
     "    exit 0",
     "  fi",
     "",
@@ -59,7 +66,6 @@ export function commitMsgScript(): string {
     '    INSTALL_CMD="bun add -d @codemastersolutions/commitzero"',
     "  fi",
     "",
-    "  # If managed blocks still remain (cleanup failed), show guidance but do not block",
     "  # Detect language: env -> OS locale",
     '  LANG_CZ="en"',
     '  if [ -n "${COMMITZERO_LANG:-}" ]; then',
@@ -83,7 +89,7 @@ export function commitMsgScript(): string {
       HOOK_HEADER +
       " START' e '" +
       HOOK_HEADER +
-      " END' em '.git/hooks/commit-msg' e '.git/hooks/prepare-commit-msg'.\" 1>&2",
+      " END' em '${GIT_HOOKS_DIR}/commit-msg' e '${GIT_HOOKS_DIR}/prepare-commit-msg'.\" 1>&2",
     "      ;;",
     "    es)",
     "      echo \"CommitZero no encontrado. Instala con '$INSTALL_CMD'.\" 1>&2",
@@ -91,7 +97,7 @@ export function commitMsgScript(): string {
       HOOK_HEADER +
       " START' y '" +
       HOOK_HEADER +
-      " END' en '.git/hooks/commit-msg' y '.git/hooks/prepare-commit-msg'.\" 1>&2",
+      " END' en '${GIT_HOOKS_DIR}/commit-msg' y '${GIT_HOOKS_DIR}/prepare-commit-msg'.\" 1>&2",
     "      ;;",
     "    *)",
     "      echo \"CommitZero not found. Install with '$INSTALL_CMD'.\" 1>&2",
@@ -99,7 +105,7 @@ export function commitMsgScript(): string {
       HOOK_HEADER +
       " START' and '" +
       HOOK_HEADER +
-      " END' in '.git/hooks/commit-msg' and '.git/hooks/prepare-commit-msg'.\" 1>&2",
+      " END' in '${GIT_HOOKS_DIR}/commit-msg' and '${GIT_HOOKS_DIR}/prepare-commit-msg'.\" 1>&2",
     "      ;;",
     "  esac",
     "  exit 0",
@@ -125,7 +131,6 @@ export function preCommitScript(): string {
   const lines: string[] = [
     "#!/bin/sh",
     "set -eu",
-    // Pre-define managed block markers to avoid unset var errors under `set -u`
     "START_MARK='" + HOOK_HEADER + " START'",
     "END_MARK='" + HOOK_HEADER + " END'",
     HOOK_HEADER + " START",
@@ -149,13 +154,14 @@ export function preCommitScript(): string {
     '      \' "$F" > "$F.tmp" && mv "$F.tmp" "$F" && chmod +x "$F" || true',
     "    fi",
     "  }",
-    '  cleanup_file ".git/hooks/pre-commit"',
+    HOOKS_DIR_RESOLVER,
+    '  cleanup_file "${GIT_HOOKS_DIR}/pre-commit"',
     "",
     "  # If hook doesn't exist or managed blocks were removed, stay quiet and allow commit",
-    '  if [ ! -f ".git/hooks/pre-commit" ]; then',
+    '  if [ ! -f "${GIT_HOOKS_DIR}/pre-commit" ]; then',
     "    exit 0",
     "  fi",
-    '  if ! grep -q "$START_MARK" ".git/hooks/pre-commit" 2>/dev/null; then',
+    '  if ! grep -q "$START_MARK" "${GIT_HOOKS_DIR}/pre-commit" 2>/dev/null; then',
     "    exit 0",
     "  fi",
     "",
@@ -200,7 +206,7 @@ export function preCommitScript(): string {
       HOOK_HEADER +
       " START' e '" +
       HOOK_HEADER +
-      " END' em '.git/hooks/pre-commit'.\" 1>&2",
+      " END' em '${GIT_HOOKS_DIR}/pre-commit'.\" 1>&2",
     "      ;;",
     "    es)",
     "      echo \"CommitZero no encontrado. Instala con '$INSTALL_CMD'.\" 1>&2",
@@ -208,7 +214,7 @@ export function preCommitScript(): string {
       HOOK_HEADER +
       " START' y '" +
       HOOK_HEADER +
-      " END' en '.git/hooks/pre-commit'.\" 1>&2",
+      " END' en '${GIT_HOOKS_DIR}/pre-commit'.\" 1>&2",
     "      ;;",
     "    *)",
     "      echo \"CommitZero not found. Install with '$INSTALL_CMD'.\" 1>&2",
@@ -216,7 +222,7 @@ export function preCommitScript(): string {
       HOOK_HEADER +
       " START' and '" +
       HOOK_HEADER +
-      " END' in '.git/hooks/pre-commit'.\" 1>&2",
+      " END' in '${GIT_HOOKS_DIR}/pre-commit'.\" 1>&2",
     "      ;;",
     "  esac",
     "  exit 0",

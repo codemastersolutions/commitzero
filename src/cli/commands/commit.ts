@@ -1,7 +1,7 @@
 /* eslint-disable no-control-regex */
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join, isAbsolute } from "node:path";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join, isAbsolute } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import * as readline from "node:readline";
 import { inspect } from "node:util";
@@ -9,6 +9,7 @@ import { formatMessage } from "../../core/formatter.js";
 import { defaultOptions, lintCommit, type ParsedCommit } from "../../core/rules.js";
 import { t, type Lang } from "../../i18n/index.js";
 import { resolveGitBin, resolveNpmBin, resolvePnpmBin } from "../../utils/binaries.js";
+import { resolveGitPathOrFallback } from "../../utils/git-path.js";
 import {
   createSafeChildEnv,
   DEFAULT_PRECOMMIT_TIMEOUT_MS,
@@ -284,7 +285,8 @@ function gitCommitEditMsg(cfg: InteractiveCommitCfg | undefined): string {
   if (cfg?.preCommitTimeout !== undefined) {
     env.COMMITZERO_PRE_COMMIT_TIMEOUT = String(cfg.preCommitTimeout);
   }
-  return execFileSync(getGitBin(), ["commit", "-F", ".git/COMMIT_EDITMSG"], {
+  const editMsgPath = resolveGitPathOrFallback("COMMIT_EDITMSG");
+  return execFileSync(getGitBin(), ["commit", "-F", editMsgPath], {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     env,
@@ -808,8 +810,10 @@ function validateCommitOrExit(
 }
 
 function writeAndPrintCommitMessage(lang: Lang, msg: string): void {
-  writeFileSync(".git/COMMIT_EDITMSG", msg, "utf8");
-  const createdHdr = t(lang, "commit.created", { msg: "" }).trimEnd();
+  const editMsgPath = resolveGitPathOrFallback("COMMIT_EDITMSG");
+  mkdirSync(dirname(editMsgPath), { recursive: true });
+  writeFileSync(editMsgPath, msg, "utf8");
+  const createdHdr = t(lang, "commit.created", { msg: "", path: editMsgPath }).trimEnd();
   console.log("\n" + c.green(createdHdr));
   console.log("\n" + msg + "\n");
 }
