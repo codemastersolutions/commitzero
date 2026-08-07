@@ -34,7 +34,7 @@
     "codemaster solucoes",
     "solucoes"
   ],
-  "packageManager": "pnpm@10.33.4",
+  "packageManager": "pnpm@11.20.0",
   "scripts": {
     "build:esm": "tsc -p tsconfig.esm.json",
     "build:cjs": "tsc -p tsconfig.cjs.json",
