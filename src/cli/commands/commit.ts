@@ -6,7 +6,7 @@ import { stdin as input, stdout as output } from "node:process";
 import * as readline from "node:readline";
 import { inspect } from "node:util";
 import { formatMessage } from "../../core/formatter.js";
-import { defaultOptions, lintCommit, type ParsedCommit } from "../../core/rules.js";
+import { defaultOptions, isBypassCommit, lintCommit, type ParsedCommit } from "../../core/rules.js";
 import { t, type Lang } from "../../i18n/index.js";
 import { resolveGitBin, resolveNpmBin, resolvePnpmBin } from "../../utils/binaries.js";
 import { resolveGitPathOrFallback } from "../../utils/git-path.js";
@@ -794,6 +794,8 @@ function validateCommitOrExit(
   cfg: InteractiveCommitCfg | undefined,
   commit: ParsedCommit
 ): number | null {
+  const header = commit.meta?.header ?? "";
+  if (isBypassCommit(header)) return null;
   const result = lintCommit(commit, { ...defaultOptions, ...cfg, language: lang });
   if (!result.valid) {
     console.error(

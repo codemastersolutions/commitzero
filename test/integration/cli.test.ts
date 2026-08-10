@@ -830,3 +830,64 @@ test("install-hooks interactive: declining git init cancels without error", () =
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("lint --file bypasses fixup, squash, amend, merge and revert messages", () => {
+  const tmp = join(process.cwd(), "tmp-cli-lint-bypass");
+  mkdirSync(tmp, { recursive: true });
+  try {
+    const cases = [
+      "fixup! feat: add x",
+      "squash! some commit subject",
+      "amend! docs: improve readme",
+      "Merge branch 'feature/xyz' into main",
+      'Revert "feat: broke something"',
+      "WIP: temporary commit",
+    ];
+    for (const msg of cases) {
+      const f = join(tmp, "msg.txt");
+      writeFileSync(f, msg + "\n", "utf8");
+      const out = execFileSync(NODE, [CLI, "lint", "--file", f], { encoding: "utf8", cwd: tmp });
+      assert.match(out, /Valid commit/, `lint should accept "${msg}"`);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("check command bypasses fixup and merge messages in COMMIT_EDITMSG", () => {
+  const tmp = join(process.cwd(), "tmp-cli-check-bypass");
+  const gitDir = join(tmp, ".git");
+  mkdirSync(gitDir, { recursive: true });
+  try {
+    const bypassMessages = [
+      "fixup! feat: login ui",
+      "squash! wip something",
+      "Merge branch 'hotfix/login' into release",
+    ];
+    for (const msg of bypassMessages) {
+      const editPath = join(gitDir, "COMMIT_EDITMSG");
+      writeFileSync(editPath, msg + "\n", "utf8");
+      execFileSync(NODE, [CLI, "check"], { encoding: "utf8", cwd: tmp });
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("check allows bypass when SQUASH_MSG exists (interactive squash state)", () => {
+  const tmp = join(process.cwd(), "tmp-cli-check-squash-msg");
+  const gitDir = join(tmp, ".git");
+  mkdirSync(gitDir, { recursive: true });
+  writeFileSync(join(gitDir, "COMMIT_EDITMSG"), "garbage invalid header", "utf8");
+  writeFileSync(
+    join(tmp, "commitzero.config.json"),
+    JSON.stringify({ enforceCommitZero: true }),
+    "utf8"
+  );
+  try {
+    writeFileSync(join(gitDir, "SQUASH_MSG"), "x", "utf8");
+    execFileSync(NODE, [CLI, "check"], { encoding: "utf8", cwd: tmp });
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

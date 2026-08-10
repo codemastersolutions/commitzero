@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { loadConfig, type UserConfig } from "../config/load.js";
 import { parseMessage } from "../core/parser.js";
-import { defaultOptions, lintCommit, type LintOptions } from "../core/rules.js";
+import { defaultOptions, isBypassCommit, lintCommit, type LintOptions } from "../core/rules.js";
 import { cleanupHooks } from "../hooks/cleanup.js";
 import { getCurrentHooksPath, installHooks, uninstallHooks } from "../hooks/install.js";
 import { updateScripts as ensureScripts } from "../hooks/postinstall.js";
@@ -56,6 +56,7 @@ function isAllowedNonInteractiveGitCommit(): boolean {
     if (gitPathExists("REVERT_HEAD")) return true;
     if (gitPathExists("REBASE_HEAD")) return true;
     if (gitPathExists("rebase-apply") || gitPathExists("rebase-merge")) return true;
+    if (gitPathExists("SQUASH_MSG")) return true;
   } catch {}
   return false;
 }
@@ -309,6 +310,11 @@ async function handleLint(
   const messageRaw = readLintMessage(args, lang);
   if (messageRaw === null) return;
   const message = sanitizeInput(messageRaw);
+  const firstLine = message.split(/\r?\n/)[0] || "";
+  if (isBypassCommit(firstLine)) {
+    console.log(t(lang, "cli.valid"));
+    return;
+  }
   const parsed = parseMessage(message);
   const optsUsed = { ...defaultOptions, ...userConfig, language: lang };
   const result = lintCommit(parsed, optsUsed);
@@ -363,9 +369,13 @@ function enforceCommitZeroIfConfigured(lang: import("../i18n").Lang, userConfig:
 async function handleCheck(lang: import("../i18n").Lang, userConfig: UserConfig): Promise<void> {
   try {
     enforceCommitZeroIfConfigured(lang, userConfig);
+    if (isAllowedNonInteractiveGitCommit()) return;
     const editMsgPath = resolveGitPathOrFallback("COMMIT_EDITMSG");
-    const message = readFileSync(editMsgPath, "utf8");
-    const parsed = parseMessage(sanitizeInput(message));
+    const rawMessage = readFileSync(editMsgPath, "utf8");
+    const message = sanitizeInput(rawMessage);
+    const firstLine = message.split(/\r?\n/)[0] || "";
+    if (isBypassCommit(firstLine)) return;
+    const parsed = parseMessage(message);
     const optsUsed = { ...defaultOptions, ...userConfig, language: lang };
     const result = lintCommit(parsed, optsUsed);
     if (!result.valid) {
