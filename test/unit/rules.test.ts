@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { lintCommit, defaultOptions } from "../../dist/esm/core/rules.js";
+import { isBypassCommit, lintCommit, defaultOptions } from "../../dist/esm/core/rules.js";
 
 test("valid conventional commit", () => {
   const res = lintCommit({ type: "feat", subject: "add x" }, defaultOptions);
@@ -139,4 +139,43 @@ test("breaking rules allow breaking when configured and footer is present", () =
     { ...defaultOptions, allowBreaking: false }
   );
   assert.equal(notAllowed.valid, false);
+});
+
+test("isBypassCommit detects fixup, squash, amend, merge and revert messages", () => {
+  assert.equal(isBypassCommit("fixup! feat: add thing"), true);
+  assert.equal(isBypassCommit("squash! fix memory leak"), true);
+  assert.equal(isBypassCommit("amend! refactor core"), true);
+  assert.equal(isBypassCommit("Merge branch 'feature/x' into main"), true);
+  assert.equal(isBypassCommit("merge remote-tracking branch 'origin/main'"), true);
+  assert.equal(isBypassCommit('Revert "feat: add thing"'), true);
+  assert.equal(isBypassCommit('revert "fix: bug"'), true);
+  assert.equal(isBypassCommit("WIP: working on it"), true);
+  assert.equal(isBypassCommit("wip almost done"), true);
+  assert.equal(isBypassCommit("WIP temporary"), true);
+
+  assert.equal(isBypassCommit("feat: add thing"), false);
+  assert.equal(isBypassCommit("fix: bug"), false);
+  assert.equal(isBypassCommit(""), false);
+  assert.equal(isBypassCommit("fixup without exclamation"), false);
+});
+
+test("lintCommit bypasses all rules for special commit messages", () => {
+  const cases = [
+    "fixup! feat: add x",
+    "squash! docs update",
+    "amend! change api",
+    "Merge branch 'x' into y",
+    'Revert "feat: add bad thing"',
+    "WIP: doing something",
+  ];
+  for (const header of cases) {
+    const parsed = {
+      type: "",
+      subject: "",
+      meta: { header, hasBlankAfterHeader: false, hasBlankBeforeFooter: false },
+    };
+    const res = lintCommit(parsed, defaultOptions);
+    assert.equal(res.valid, true, `Expected bypass for header: ${header}`);
+    assert.deepEqual(res.errors, []);
+  }
 });

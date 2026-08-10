@@ -66,6 +66,28 @@ export interface ParsedCommit {
   };
 }
 
+const SPECIAL_COMMIT_PREFIXES = [
+  "fixup!",
+  "squash!",
+  "amend!",
+  "Merge ",
+  "merge ",
+  'Revert "',
+  'revert "',
+  "WIP:",
+  "wip:",
+  "WIP ",
+  "wip ",
+];
+
+export function isBypassCommit(header: string): boolean {
+  const h = header ?? "";
+  for (const p of SPECIAL_COMMIT_PREFIXES) {
+    if (h.startsWith(p)) return true;
+  }
+  return false;
+}
+
 function pushIf(condition: boolean, list: string[], msg: string): void {
   if (condition) list.push(msg);
 }
@@ -170,6 +192,10 @@ export function lintCommit(commit: ParsedCommit, opts: LintOptions = {}): LintRe
   const options: Required<LintOptions> = { ...defaultOptions, ...opts } as Required<LintOptions>;
   const errors: string[] = [];
   const warnings: string[] = [];
+  const header = commit.meta?.header ?? "";
+  if (isBypassCommit(header)) {
+    return { valid: true, errors, warnings };
+  }
   const lang = options.language ?? DEFAULT_LANG;
   validateType(commit, options, lang, errors);
   validateScope(commit, options, lang, errors);
